@@ -1,0 +1,19 @@
+{
+ "port": "COM3",
+ "broker": "192.168.1.250",
+ "firmware": "1.0.2",
+ "state": "running",
+ "seconds": 45.0,
+ "probes": 3445,
+ "no_reply": 0,
+ "rtt_median_ms": 7.62,
+ "rtt_p99_ms": 9.76,
+ "rtt_max_ms": 18.53,
+ "stalls_over_100ms": 0,
+ "stall_mean_ms": 0,
+ "frozen_pct": 0.0,
+ "dropped_ticks": 0,
+ "status_uptime_s": 45,
+ "dropped_per_s": 0.0,
+ "program_ack": null
+}

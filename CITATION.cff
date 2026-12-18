@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use these artifacts, please cite them as below, together with the article."
+title: "Age of information at the actuator of robots commanded over MQTT: experiment scripts, analysis code and processed data"
+type: software
+authors:
+  - family-names: Herath
+    given-names: Niroshan
+    affiliation: "Department of Computer Engineering, University of Peradeniya"
+  - family-names: Nawinne
+    given-names: Isuru
+    affiliation: "Department of Computer Engineering, University of Peradeniya"
+  - family-names: Ragel
+    given-names: Roshan G.
+    affiliation: "Department of Computer Engineering, University of Peradeniya"
+repository-code: "https://github.com/Niroshan-Herath/peraswarm-aoi-artifacts"
+license: MIT
+version: "1.0.0"
+keywords:
+  - age of information
+  - MQTT
+  - swarm robotics
+  - mixed reality
+  - network emulation
+  - reproducibility
