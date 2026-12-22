@@ -1,0 +1,35 @@
+10:11:18 batch v588fix4: 4880 jobs (main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv)
+10:11:18 4880 jobs in the plan, 4857 done, 23 to run on 5 stacks
+10:11:18 stacks ready
+10:12:21 [1/23] s2 mitig:aggregate:n10:ge:both:q0:nd1:s1001:r1:m1 cov=0.1131 hits=0/0 aoi=34.959 lat95=113.081 deliv=1 skip=0 61s
+10:12:21 [2/23] s5 main:aggregate:n10:ge:none:q0:nd1:s1001:r1:m1 cov=0.1075 hits=0/0 aoi=106.352 lat95=248.615 deliv=1 skip=0 61s
+10:12:22 [3/23] s3 mitig:disperse:n10:ge:age:q0:nd1:s1001:r1:m1 cov=0.0138 hits=0/0 aoi=38.168 lat95=147.634 deliv=1 skip=0 61s
+10:12:30 [4/23] s1 qos:flock:n10:ge:none:q1:nd1:s1001:r1:m1 cov=0.3644 hits=0/0 aoi=26.554 lat95=56.972 deliv=1 skip=16 70s
+10:12:37 [5/23] s4 mitig:walk:n10:ge:reflex:q0:nd1:s1006:r1:m1 cov=0.3469 hits=0/0 aoi=51.597 lat95=196.268 deliv=0.90075 skip=0 77s
+10:13:24 [6/23] s5 main:flock:n10:ge:none:q0:nd1:s1006:r2:m1 cov=0.395 hits=0/0 aoi=42.086 lat95=180.454 deliv=1 skip=0 61s
+10:13:24 [7/23] s3 main:disperse:n10:ge:none:q0:nd1:s1010:r1:m1 cov=0.0106 hits=0/0 aoi=36.324 lat95=129.362 deliv=0.99983 skip=0 61s
+10:13:29 [8/23] s2 mitig:aggregate:n10:ge:both:q0:nd1:s1004:r1:m1 cov=0.075 hits=0/0 aoi=35.744 lat95=125.965 deliv=1 skip=0 66s
+10:13:33 [9/23] s1 ctrl:disperse:n10:ge:none:q0:nd1:s1005:r1:m1 cov=0.0063 hits=0/0 aoi=54.614 lat95=195.104 deliv=1 skip=0 61s
+10:13:40 [10/23] s4 main:aggregate:n10:ge:none:q0:nd1:s1009:r2:m1 cov=0.0719 hits=0/0 aoi=101.513 lat95=552.805 deliv=1 skip=0 61s
+10:14:27 [11/23] s3 main:aggregate:n10:ge:none:q0:nd1:s1004:r1:m1 cov=0.0756 hits=0/0 aoi=55.465 lat95=219.392 deliv=1 skip=0 61s
+10:14:33 [12/23] s2 main:walk:n10:ge:none:q0:nd1:s1010:r2:m1 cov=0.4044 hits=5/0 aoi=37.778 lat95=147.26 deliv=1 skip=0 63s
+10:14:39 [13/23] s1 main:disperse:n10:ge:none:q0:nd1:s1002:r2:m1 cov=0.0144 hits=0/0 aoi=42.426 lat95=120.087 deliv=1 skip=0 65s
+10:14:42 [14/23] s5 main:flock:n10:ge:none:q0:nd1:s1001:r1:m1 cov=0.3025 hits=0/0 aoi=120.514 lat95=1546.302 deliv=0.90075 skip=0 77s
+10:14:44 [15/23] s4 mitig:aggregate:n10:ge:both:q0:nd1:s1005:r1:m1 cov=0.0988 hits=0/0 aoi=37.205 lat95=136.983 deliv=1 skip=0 62s
+10:15:46 [16/23] s4 mitig:aggregate:n10:ge:reflex:q0:nd1:s1002:r1:m1 cov=0.0413 hits=0/0 aoi=28.657 lat95=62.196 deliv=1 skip=0 61s
+10:15:47 [17/23] s5 mitig:walk:n10:l10:age:q0:nd1:s1012:r1:m1 cov=0.3862 hits=3/0 aoi=316.654 lat95=1504.989 deliv=1 skip=0 63s
+10:16:02 [18/23] s1 qos:disperse:n10:ge:none:q1:nd1:s1006:r1:m1 cov=0.0144 hits=0/0 aoi=24.979 lat95=42.687 deliv=0.90075 skip=0 81s
+10:16:11 [19/23] s2 main:walk:n10:l10:none:q0:nd1:s1011:r1:m1 cov=0.4106 hits=4/0 aoi=2012.597 lat95=830.329 deliv=0.91574 skip=0 96s
+10:16:51 [20/23] s4 mitig:flock:n10:l10:age:q0:nd1:s1004:r1:m1 cov=0.2669 hits=0/0 aoi=394.06 lat95=1545.618 deliv=1 skip=0 63s
+10:17:07 [21/23] s5 mitig:flock:n10:ge:age:q0:nd1:s1005:r1:m1 cov=0.2938 hits=0/0 aoi=42.228 lat95=146.832 deliv=0.90065 skip=0 78s
+10:17:07 [22/23] s1 main:aggregate:n10:l10:none:q0:nd1:s1011:r1:m1 cov=0.1187 hits=0/0 aoi=236.893 lat95=777.064 deliv=0.98356 skip=0 64s
+10:17:22 [23/23] s3 main:flock:n10:ge:none:q0:nd1:s1001:r2:m1 cov=0.2981 hits=0/0 aoi=36.809 lat95=110.145 deliv=0.99849 skip=0 174s
+10:17:23 finished: 23 ok, 0 failed
+10:17:24 batch v588fix4: 4880 jobs (main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv)
+10:17:24 4880 jobs in the plan, 4876 done, 4 to run on 5 stacks
+10:17:25 stacks ready
+10:18:28 [1/4] s1 main:flock:n10:ge:none:q0:nd1:s1001:r1:m1 cov=0.33 hits=0/0 aoi=32.348 lat95=111.861 deliv=1 skip=0 61s
+10:18:28 [2/4] s3 mitig:flock:n10:ge:age:q0:nd1:s1005:r1:m1 cov=0.2825 hits=0/0 aoi=66.005 lat95=223.426 deliv=1 skip=0 61s
+10:18:28 [3/4] s2 qos:disperse:n10:ge:none:q1:nd1:s1006:r1:m1 cov=0.0138 hits=0/0 aoi=30.417 lat95=75.802 deliv=1 skip=3 61s
+10:18:28 [4/4] s4 mitig:walk:n10:ge:reflex:q0:nd1:s1006:r1:m1 cov=0.3987 hits=0/0 aoi=34.481 lat95=110.71 deliv=1 skip=0 61s
+10:18:29 finished: 4 ok, 0 failed

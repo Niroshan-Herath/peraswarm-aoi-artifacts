@@ -300,7 +300,7 @@ def detail_numbers(streams: pd.DataFrame, runs: pd.DataFrame, ctrl: Path | None)
         num("CtrlFortyAoi", c.aoi_mean.median(), "{:.0f}")
 
 
-def queue_numbers(e7: Path):
+def queue_numbers(e7: Path, prefix: str = "Eseven"):
     """Broker sessions (tools/emqx_poll.py): per run, the ESP32 sessions' largest queue and the
     commands their queues discarded; at the end, the discards of every session."""
     poll = e7 / "emqx_poll.jsonl"
@@ -320,18 +320,24 @@ def queue_numbers(e7: Path):
             idx = np.where((t >= s - 5) & (t < end))[0]
             if len(idx) < 10 or t[0] > s - 5:  # the poller must cover the whole run
                 continue
-            esp = [c for c in rows[idx[0]]["clients"] if c.startswith("peraswarm-esp32-")]
+            esp = sorted({c for j in idx for c in rows[j]["clients"] if c.startswith("peraswarm-esp32-")})
             qmax = max((rows[j]["clients"].get(c, {}).get("mqueue_len") or 0) for j in idx for c in esp)
-            drop = sum((rows[idx[-1]]["clients"].get(c, {}).get("dropped") or 0) - (rows[idx[0]]["clients"].get(c, {}).get("dropped") or 0) for c in esp)
+            # The discard counter belongs to the session, and E7 resets a session that holds
+            # messages before each run (e7.py, Broker.clean), which restarts it at zero: sum the
+            # increments between polls, a fall meaning a new session, over the polls that saw it
+            drop = 0
+            for c in esp:
+                v = [rows[j]["clients"][c].get("dropped") or 0 for j in idx if c in rows[j]["clients"]]
+                drop += sum(b - a if b >= a else b for a, b in zip(v, v[1:]))
             per.append({"cond": cond, "qmax": qmax, "drop": drop})
         per = pd.DataFrame(per)
         (e7 / "tables").mkdir(exist_ok=True)
         per.to_csv(e7 / "tables" / "queues.csv", index=False)
         for cond, g in per.groupby("cond"):
-            num(f"EsevenQueueMax{key(cond)}", g.qmax.median(), "{:.0f}")
-            num(f"EsevenQueueDrop{key(cond)}", g["drop"].median(), "{:.0f}")
-        num("EsevenQueuePolledRuns", len(per), "{:d}")
-        num("EsevenQueueDropConds", ", ".join(sorted(per[per["drop"] > 0].cond.unique())) or "none")
+            num(f"{prefix}QueueMax{key(cond)}", g.qmax.median(), "{:.0f}")
+            num(f"{prefix}QueueDrop{key(cond)}", g["drop"].median(), "{:.0f}")
+        num(f"{prefix}QueuePolledRuns", len(per), "{:d}")
+        num(f"{prefix}QueueDropConds", ", ".join(sorted(per[per["drop"] > 0].cond.unique())) or "none")
     # Connections whose socket send buffer reached the broker's high watermark ("connection
     # congested" alarms in the broker's log), attributed to the runs by time
     log = e7 / "emqx.log"
@@ -342,7 +348,9 @@ def queue_numbers(e7: Path):
         for line in log.read_text(errors="replace").splitlines():
             if "alarm_is_activated" in line and "connection congested" in line:
                 m = re.match(r"(\S+) ", line)
-                c = re.search(r'clientid => <<\\?"([^"\\]+)', line)
+                # the alarm's name carries the client id in EMQX 5.0 and 5.8 alike (5.8 cuts the
+                # message's own clientid field off)
+                c = re.search(r'conn_congestion/([^/"]+)/', line)
                 if m and c:
                     alarms.append((datetime.fromisoformat(m.group(1)).timestamp(), c.group(1)))
         starts = sorted((json.loads((d / "run.json").read_text())["startedWall"], json.loads((d / "run.json").read_text())["cond"])
@@ -357,15 +365,15 @@ def queue_numbers(e7: Path):
         n_runs = pd.Series([c for _, c in starts]).value_counts()
         for cond in CONDS:
             for kind in ("esp", "pi"):
-                num(f"EsevenCongested{kind.capitalize()}{key(cond)}", cong.get((cond, kind), 0), "{:d}")
-        num("EsevenCongestedConds", ", ".join(sorted({c for c, _ in cong})) or "none")
-        num("EsevenCongestedAlarms", len(alarms), "{:d}")
+                num(f"{prefix}Congested{kind.capitalize()}{key(cond)}", cong.get((cond, kind), 0), "{:d}")
+        num(f"{prefix}CongestedConds", ", ".join(sorted({c for c, _ in cong})) or "none")
+        num(f"{prefix}CongestedAlarms", len(alarms), "{:d}")
     end = e7 / "emqx_clients_end.json"
     if end.exists():
         data = json.loads(end.read_text())["data"]
         drops = lambda pre: sum(c.get("send_msg.dropped.queue_full") or 0 for c in data if c["clientid"].startswith(pre))  # noqa: E731
-        num("EsevenEspDropsTotal", drops("peraswarm-esp32-"), "{:d}")
-        num("EsevenPiDropsTotal", drops("pxrecv-"), "{:d}")
+        num(f"{prefix}EspDropsTotal", drops("peraswarm-esp32-"), "{:d}")
+        num(f"{prefix}PiDropsTotal", drops("pxrecv-"), "{:d}")
 
 
 def freeze_numbers(d: Path):
@@ -420,6 +428,52 @@ def context_numbers(e7: Path):
     if esp_rssi:
         num("EsevenEspRssiMin", min(esp_rssi), "{:.0f}")
         num("EsevenEspRssiMax", max(esp_rssi), "{:.0f}")
+
+
+# ---- the same network at a 20 Hz loop --------------------------------------------------
+
+def rate_compare(e7h20: Path, runs60: pd.DataFrame, paper: Path):
+    """E7 again at a 20 Hz loop (e7.py --hz 20; a subset of the conditions, fewer repeats) against
+    the 60 Hz runs of the same conditions: ages in ms and in control periods of each rate."""
+    streams = pd.read_csv(e7h20 / "tables" / "streams.csv")
+    runs20 = run_table(streams, load_results(e7h20))
+    period = {60: 1000 * R.LOOP_PERIOD_S, 20: 1000 * R.LOOP_PERIOD_20_S}
+    num("EsevenTwentyRuns", runs20.run.nunique(), "{:d}")
+    num("EsevenTwentyRepeats", int(runs20.rep.max()), "{:d}")
+    num("EsevenTwentyRepeatsWord", word(int(runs20.rep.max())))
+    num("EsevenTwentyPeriod", period[20], "{:.1f}")
+    conds = [c for c in CONDS if c in set(runs20.cond)]
+    num("EsevenTwentyConds", len(conds), "{:d}")
+    m60, m20 = runs60.groupby("cond").median(numeric_only=True), runs20.groupby("cond").median(numeric_only=True)
+    ms = lambda v: "--" if not np.isfinite(v) else (f"{v:.0f}" if v >= 100 else f"{v:.1f}")  # noqa: E731
+    tk = lambda v: "--" if not np.isfinite(v) else (f"{v:.0f}" if v >= 10 else f"{v:.1f}")  # noqa: E731
+    rows = []
+    for c in conds:
+        a, b = m60.loc[c], m20.loc[c]
+        ps, q, load = c.split("-")
+        rows.append(f"{'on' if ps == 'ps1' else 'off'} & {q[1:]} & {LOAD_SHORT[load]} & "
+                    f"{ms(a.pi_aoi)} & {ms(b.pi_aoi)} & {ms(a.esp_aoi)} & {ms(b.esp_aoi)} & "
+                    f"{tk(a.aoi / period[60])} & {tk(b.aoi / period[20])} & "
+                    f"{100 * a.gt500:.1f} & {100 * b.gt500:.1f} & {a.skipped:.0f} & {b.skipped:.0f} \\\\")
+        k = key(c)
+        for col, fmt in (("pi_aoi", "{:.1f}"), ("esp_aoi", "{:.0f}"), ("aoi", "{:.0f}"), ("pi_d50", "{:.1f}"), ("pi_d99", "{:.0f}"),
+                         ("esp_d50", "{:.1f}"), ("esp_d99", "{:.0f}"), ("skipped", "{:.0f}"), ("gap_term", "{:.0f}"), ("lat_term", "{:.0f}")):
+            num(f"EsevenTwenty{col.replace('_', '').capitalize()}{k}", b[col], fmt)
+        num(f"EsevenTwentyEspaoiS{k}", b.esp_aoi / 1000, "{:.1f}")
+        num(f"EsevenTwentyPiaoiS{k}", b.pi_aoi / 1000, "{:.1f}")
+        num(f"EsevenTwentyGtFiveHundred{k}", 100 * b.gt500, "{:.1f}")
+        num(f"EsevenTwentyGtOneHundred{k}", 100 * b.gt100, "{:.1f}")
+        num(f"EsevenTwentyEspDeliv{k}", 100 * b.esp_deliv, "{:.0f}")
+        num(f"EsevenTwentyWdBlind{k}", 100 * b.wd_blind, "{:.1f}")
+        num(f"EsevenAoiTicks{k}", a.aoi / period[60], "{:.1f}")
+        num(f"EsevenTwentyAoiTicks{k}", b.aoi / period[20], "{:.1f}")
+        num(f"EsevenTwentyEspBehindRuns{k}", int((streams[(streams.cond == c) & (streams.kind == "esp32")].groupby("run").d_p99.max() > BEHIND_MS).sum()), "{:d}")
+    runs20.to_csv(e7h20 / "tables" / "runs20.csv", index=False)
+    header = ("\\multicolumn{3}{@{}l}{Condition} & \\multicolumn{2}{c}{Pi AoI (ms)} & \\multicolumn{2}{c}{ESP32 AoI (ms)} & "
+              "\\multicolumn{2}{c}{AoI (periods)} & \\multicolumn{2}{c}{AoI $>$500\\,ms (\\%)} & \\multicolumn{2}{c}{skipped ticks} \\\\\n"
+              "\\cmidrule(lr){4-5}\\cmidrule(lr){6-7}\\cmidrule(lr){8-9}\\cmidrule(lr){10-11}\\cmidrule(lr){12-13}\n"
+              "PS & QoS & robots & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz \\\\")
+    write_table(paper, "e7rate", "@{}lll" + "r" * 10 + "@{}", header, rows)
 
 
 # ---- replay -------------------------------------------------------------------------------
@@ -498,6 +552,14 @@ def main():
     num("EsevenCommands", streams.sent.sum() / 1e6, "{:.2f}")
     num("EsevenDelivMinPct", 100 * streams.delivery.min(), "{:.2f}")
     num("EsevenRepeats", int(runs.rep.max()), "{:d}")
+    # Runs before which a receiver session still held messages and was ended (e7.py, Broker.clean)
+    done = {}
+    for line in (e7 / "results.jsonl").read_text().splitlines():
+        if line.strip():
+            o = json.loads(line)
+            if "error" not in o:
+                done[o["id"]] = bool(o.get("sessionsReset"))
+    num("EsevenResetRuns", sum(done.values()), "{:d}")
     e7_table(runs, paper)
     e7_figure(runs, samples, paper_runs, paper)
     clock_numbers(e7, streams, sync)
@@ -505,6 +567,10 @@ def main():
     freeze_numbers(Path(__file__).resolve().parent / "esp32-robot0-2026-12-18")
     queue_numbers(e7)
     detail_numbers(streams, runs, Path(sys.argv[5]) if len(sys.argv) > 5 else None)
+    e7h20 = e7.parent / "e7h20"  # E7 at a 20 Hz loop, beside the 60 Hz runs
+    if (e7h20 / "tables" / "streams.csv").exists():
+        rate_compare(e7h20, runs, paper)
+        queue_numbers(e7h20, "EsevenTwenty")
     if (rt / "replay_effects.csv").exists():
         replay_numbers(rt, paper)
     if (rt / "replay_points.csv").exists():

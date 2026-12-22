@@ -13,6 +13,9 @@
 //   scale     5, 20 and 40 robots under selected conditions, 6 seeds
 //   qos40     QoS 1 with 40 robots over the unimpaired broker, random walk, 6 seeds: whether the
 //             controller keeps up without E7's physical receivers (compare scale's QoS 0 runs)
+//   more      more seeds for the delay and 10 % loss cells (30) and the walk's mitigation cells (20)
+//   rate20    walk and flocking at a 20 Hz loop under selected conditions, 10 seeds
+//   hashcheck E2 direct runs again after a back-end change (final-state hashes must match)
 //   replay    the Wi-Fi deliveries recorded in E7 (experiments/hw) replayed on the direct channel,
 //             every E7 condition, 10 seeds (seed i replays repeat (i mod 5) + 1), and the ideal
 //             channel for the same seeds again (the comparison, and a check of determinism)
@@ -23,12 +26,17 @@ const B = Object.keys(BEHAVIOURS)
 const seeds = (from, count) => Array.from({ length: count }, (_, i) => from + i)
 const MAIN_SEEDS = seeds(1001, 10)
 const SUB_SEEDS = seeds(1001, 6)
+// Added after the supervisors' review: the delay and 10 % loss cells, which carry the main
+// effects, go from 10 to 30 seeds, and the random walk's mitigation cells from 6 to 20
+const MORE_SEEDS = seeds(1011, 20)
+const MORE_SUB_SEEDS = seeds(1007, 14)
 
 // nd: TCP_NODELAY on the command connections (DEFAULT_ND for every experiment unless given)
 const DEFAULT_ND = process.env.PX_ND !== '0'
 const job = (o) => ({
   exp: o.exp, behaviour: o.behaviour, n: o.n ?? 10, cond: o.cond, policy: o.policy ?? 'none', qos: o.qos ?? 0, nd: o.nd ?? DEFAULT_ND,
   seed: o.seed, rep: o.rep ?? 1, measure: o.measure ?? true, traj: o.traj ?? true, ...(o.trace ? { trace: o.trace } : {}),
+  ...(o.hz ? { hz: o.hz } : {}),
 })
 
 const EXPERIMENTS = {
@@ -99,6 +107,41 @@ const EXPERIMENTS = {
       ])
     )
   },
+  // More seeds for the cells that carry the main effects (same experiment names, so the
+  // analysis pools them with the first seeds): direct ideal and fixed delays, the matched
+  // fixed delays, the unimpaired broker, delay, jitter and 10 % loss (4 behaviours), and the
+  // random walk's controls and mitigation policies under delay and 10 % loss
+  more: () => [
+    ...B.flatMap((behaviour) =>
+      ['ideal', 't1', 't3', 't6', 't12'].flatMap((cond) =>
+        MORE_SEEDS.flatMap((seed) => [1, 2].map((rep) => job({ exp: 'direct', behaviour, cond, seed, rep })))
+      )
+    ),
+    ...B.flatMap((behaviour) => ['t4', 't7', 't13'].flatMap((cond) => MORE_SEEDS.map((seed) => job({ exp: 'direct', behaviour, cond, seed })))),
+    ...B.flatMap((behaviour) =>
+      ['base', 'd5', 'd50', 'd100', 'd200', 'jit', 'l10'].flatMap((cond) =>
+        MORE_SEEDS.flatMap((seed) => (cond === 'base' ? [1, 2] : [1]).map((rep) => job({ exp: 'main', behaviour, cond, seed, rep })))
+      )
+    ),
+    ...['ideal', 'base', 'd100', 'd200', 'l10'].flatMap((cond) => MORE_SUB_SEEDS.map((seed) => job({ exp: 'ctrl', behaviour: 'walk', cond, seed }))),
+    ...['age', 'reflex', 'both'].flatMap((policy) =>
+      ['ideal', 'base', 'd100', 'd200', 'l10'].flatMap((cond) => MORE_SUB_SEEDS.map((seed) => job({ exp: 'mitig', behaviour: 'walk', cond, policy, seed })))
+    ),
+  ],
+  // The same set-up at a 20 Hz loop, the rate of the physical robots' programs: the two
+  // behaviours that move (random walk, flocking), the ideal channel, the unimpaired broker,
+  // delay, 10 % loss, and the bandwidths that load the link as at 60 Hz (bw033, bw017) or
+  // with the same rates as there (bw1, bw05)
+  rate20: () =>
+    ['walk', 'flock'].flatMap((behaviour) =>
+      ['ideal', 'base', 'd50', 'd100', 'd200', 'l10', 'bw1', 'bw05', 'bw033', 'bw017'].flatMap((cond) =>
+        MAIN_SEEDS.map((seed) => job({ exp: 'rate20', behaviour, cond, seed, hz: 20 }))
+      )
+    ),
+  // After a back-end change: the same direct runs as in E2 again, whose final-state hashes must
+  // not change (the 60 Hz loop is unchanged)
+  hashcheck: () =>
+    B.flatMap((behaviour) => ['ideal', 't6'].flatMap((cond) => seeds(1001, 3).map((seed) => job({ exp: 'direct', behaviour, cond, seed })))),
   qos40: () => SUB_SEEDS.map((seed) => job({ exp: 'qos40', behaviour: 'walk', n: 40, cond: 'base', qos: 1, seed })),
   scale: () =>
     B.flatMap((behaviour) =>

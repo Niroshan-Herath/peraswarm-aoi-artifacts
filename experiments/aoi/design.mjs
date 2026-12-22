@@ -86,6 +86,10 @@ export const CONDITIONS = {
   bw12: { path: 'mqtt', netem: 'delay 5ms rate 1200kbit', label: 'Bandwidth 1.2 Mbit/s' },
   bw1: { path: 'mqtt', netem: 'delay 5ms rate 1mbit', label: 'Bandwidth 1 Mbit/s' },
   bw05: { path: 'mqtt', netem: 'delay 5ms rate 512kbit', label: 'Bandwidth 512 kbit/s' },
+  // At a 20 Hz loop the commands need a third of that (about 0.32 Mbit/s): these two rates load
+  // the link as 1 Mbit/s and 512 kbit/s do at 60 Hz (about 96 % and 188 %)
+  bw033: { path: 'mqtt', netem: 'delay 5ms rate 333kbit', label: 'Bandwidth 333 kbit/s' },
+  bw017: { path: 'mqtt', netem: 'delay 5ms rate 171kbit', label: 'Bandwidth 171 kbit/s' },
   // Direct channel replaying deliveries recorded on the real Wi-Fi network (experiments/hw, E7):
   // the job's trace names the file, robot i gets the trace's stream i
   trace: { path: 'direct', delayTicks: 0, label: 'Replayed Wi-Fi trace' },
@@ -101,4 +105,4 @@ export const POLICIES = {
 
 export const jobId = (j) =>
   [j.exp, j.behaviour, `n${j.n}`, j.cond, j.policy, `q${j.qos}`, `nd${j.nd ? 1 : 0}`, `s${j.seed}`, `r${j.rep}`, `m${j.measure ? 1 : 0}`,
-    ...(j.trace ? [`t${j.trace.replace(/\.json$/, '')}`] : [])].join(':')
+    ...(j.trace ? [`t${j.trace.replace(/\.json$/, '')}`] : []), ...(j.hz && j.hz !== 60 ? [`h${j.hz}`] : [])].join(':')

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -62,6 +63,11 @@ NUMBERS: dict[str, str] = {}
 WORD = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]  # counts below ten in prose
 
 
+def word(k: int) -> str:
+    """A count in prose: spelled out below ten, digits from ten."""
+    return WORD[k] if 0 <= k < 10 else str(k)
+
+
 def num(name: str, value, fmt: str = "{:.1f}"):
     """Record a number for the text as a LaTeX macro \\<name>."""
     if isinstance(value, str):
@@ -106,12 +112,18 @@ def save(fig, paper: Path, name: str):
 # ---- Loading ----------------------------------------------------------------------------------
 
 def load(tables: Path):
+    """All runs at the 60 Hz loop, and the 20 Hz runs (exp rate20) apart: every analysis of the
+    60 Hz runs selects by experiment only in part, so the 20 Hz runs must not reach it."""
     runs = pd.read_csv(tables / "runs.csv")
     runs["nd"] = runs.id.str.contains(":nd1:")
     if "host_paused" in runs:
         print(f"excluding {int(runs.host_paused.sum())} runs that overlap a host pause")
         runs = runs[~runs.host_paused]
-    return runs
+    if "start_incomplete" in runs:
+        print(f"excluding {int(runs.start_incomplete.sum())} runs that started without every robot")
+        runs = runs[~runs.start_incomplete]
+    hz = runs["hz"].fillna(60) if "hz" in runs else pd.Series(60, index=runs.index)
+    return runs[hz == 60].copy(), runs[hz == 20].copy()
 
 
 def main_runs(runs):
@@ -204,6 +216,14 @@ def determinism(runs, paper):
             per_b = {b: (int(same[both.index.get_level_values(0) == b].sum()), int((both.index.get_level_values(0) == b).sum())) for b in BEH_ORDER}
             rows.append(f"{COND_LABEL[broker]} & {fixed[1:]} & " + " & ".join(f"{k}/{n}" for k, n in per_b.values()) + f" & {int(same.sum())}/{len(both)} \\\\")
             num(f"Equiv{broker.capitalize()}", f"{int(same.sum())}/{len(both)}")
+            if broker == "base":
+                # What the unimpaired broker runs that differ from the one-tick direct path went
+                # through: a receipt-watchdog stop (clock steps, see clock_steps) or a tick slip
+                stale = m[m.cond == broker].sort_values("rep").drop_duplicates(["behaviour", "seed"]).set_index(["behaviour", "seed"])
+                diff = stale.loc[both.index[~same]]
+                num("EquivBaseDiff", int((~same).sum()), "{:d}")
+                num("EquivBaseDiffStop", int((diff.stale_s > 0).sum()), "{:d}")
+                num("EquivBaseDiffSlipOnly", int(((diff.stale_s == 0) & (diff.slip_rate > 0)).sum()), "{:d}")
     write_table(paper, "equivalence", "@{}lrrrrrr@{}", "Broker & ticks & Walk & Flock & Aggr. & Disp. & all \\\\", rows)
 
 
@@ -220,7 +240,7 @@ def censored_median(times: pd.Series) -> float:
     return float(np.mean(mid)) if np.all(np.isfinite(mid)) else np.nan
 
 
-def divergence(tables, paper):
+def divergence(tables, paper, runs=None):
     pairs_f, series_f = tables / "divergence_pairs.csv", tables / "divergence_series.csv.gz"
     if not pairs_f.exists():
         return
@@ -274,6 +294,22 @@ def divergence(tables, paper):
         num("NoSlipSepBehaviour", BEH_LABEL[r.behaviour].lower())
         num("NoSlipSepT", r.first_nonzero_t, "{:.0f}")
         num("NoSlipSepDEnd", r.d_id_end, "{:.2f}")
+    # A tick slip is one way a command fails to take effect at its usual tick; the receipt
+    # watchdog stopping a robot is the other (it fired, without any late command, when the
+    # virtual machine's wall clock stepped forward: clock_steps). Pairs with neither in either run:
+    if runs is not None and "stale_s" in runs:
+        st_by = runs[runs.exp == "main"].set_index("id").stale_s
+        def stopped(r, rep):
+            return float(st_by.get(f"main:{r.behaviour}:n10:{r.cond_a}:none:q0:nd1:s{int(r.seed)}:r{rep}:m1", 0) or 0) > 0
+        stop = np.array([stopped(r, 1) or stopped(r, 2) for _, r in wb.iterrows()], dtype=bool)
+        noslip = wb.first_slip_t.isna().to_numpy()
+        ident = wb.identical.to_numpy(bool)
+        num("PairsUnperturbed", int((noslip & ~stop).sum()), "{:d}")
+        num("PairsUnperturbedIdentical", int((noslip & ~stop & ident).sum()), "{:d}")
+        num("PairsStopNoSlip", int((noslip & stop).sum()), "{:d}")
+        num("PairsStopNoSlipSeparated", int((noslip & stop & ~ident).sum()), "{:d}")
+        sep = wb[noslip & stop & ~ident]
+        num("PairsStopNoSlipReached", int(sep.reached_ceiling.sum()), "{:d}")
     mv = w[w.behaviour.isin(["walk", "flock"]) & w.cond_a.isin(["l5", "ge"]) & (w.cond_a == w.cond_b)]
     num("MovingLossPairs", len(mv), "{:d}")
     num("MovingLossReached", int(mv.reached_ceiling.sum()), "{:d}")
@@ -471,6 +507,57 @@ def matched_arms(runs, tables):
         num(f"MatchedHi{key}", r["hi"], "{:+.2f}")
 
 
+CALM_CONDS = ["base", "d5", "d50", "d100", "d200", "bw2", "bw12"]  # no stall can last 500 ms
+
+
+def clock_steps(data: Path, runs, eff, tables):
+    """The virtual machine's wall clock (CLOCK_REALTIME) steps forward now and then, by about
+    0.5-1 s; the heartbeat (wall clock, every 5 s of the monotonic clock) shows each step as a
+    gap of 5.5-15 s (longer gaps are host pauses). The receipt watchdog times arrivals with the
+    wall clock (Date.now), so a step of 500 ms or more stops every robot for a tick; the ages,
+    the loop and NetEm use the monotonic clock and do not see it. The broker runs that overlap a
+    step are flagged, and the effects are computed again without them."""
+    hb_f = data / "heartbeat.log"
+    if not hb_f.exists():
+        return
+    hb = np.loadtxt(hb_f)
+    dt = np.diff(hb)
+    k = np.flatnonzero((dt > 5.5) & (dt < 15))
+    win = np.column_stack([hb[k], hb[k + 1]])
+    br = runs[runs.command_path == "mqtt"]
+    start = (pd.to_datetime(br.started, utc=True) - pd.Timestamp("1970-01-01", tz="UTC")).dt.total_seconds()
+    end = start + br.wall_s
+    first, last = float(start.min()), float(end.max())
+    num("ClockSteps", int(((win[:, 0] >= first) & (win[:, 1] <= last)).sum()), "{:d}")
+    hit = np.array([bool(((win[:, 0] < e) & (win[:, 1] > s)).any()) for s, e in zip(start, end)])
+    runs["clock_step"] = False
+    runs.loc[br.index[hit], "clock_step"] = True
+    num("ClockStepRuns", int(hit.sum()), "{:d}")
+    num("ClockStepRunsPct", 100 * hit.mean(), "{:.0f}")
+    calm = br.cond.isin(CALM_CONDS)
+    stopped = calm & (br.stale_s > 0)
+    num("CalmRuns", int(calm.sum()), "{:d}")
+    num("CalmStopRuns", int(stopped.sum()), "{:d}")
+    num("CalmStopRunsPct", 100 * stopped.sum() / calm.sum(), "{:.0f}")
+    num("CalmStopRunsAtStep", int((stopped & hit).sum()), "{:d}")
+    # Effects again without the flagged runs (a seed is dropped from a comparison when either
+    # of its two runs is flagged)
+    e2 = effects_table(runs[~runs.clock_step])
+    k2 = ["behaviour", "cond", "metric"]
+    j = eff.set_index(k2)[["diff", "p_holm"]].join(e2.set_index(k2)[["diff", "p_holm", "n"]], rsuffix="_clean")
+    j.to_csv(tables / "effects_without_clock_steps.csv")
+    surv = j[j.p_holm < 0.05]
+    num("ClockStepHolmSurvivors", int((j.p_holm_clean < 0.05).sum()), "{:d}")
+    num("ClockStepHolmKept", int((surv.p_holm_clean < 0.05).sum()), "{:d}")
+    num("ClockStepHolmSameSign", int((np.sign(surv["diff"]) == np.sign(surv.diff_clean)).sum()), "{:d}")
+    prim = j[[PRIMARY[b] == m for b, _, m in j.index]].dropna(subset=["diff", "diff_clean"])
+    big = prim[prim["diff"].abs() > 0]
+    num("ClockStepPrimCorr", float(np.corrcoef(big["diff"], big.diff_clean)[0, 1]), "{:.2f}")
+    surv_p = surv[[PRIMARY[b] == m for b, _, m in surv.index]]
+    if len(surv_p):
+        num("ClockStepPrimMaxRelChange", 100 * float(((surv_p.diff_clean - surv_p["diff"]).abs() / surv_p["diff"].abs()).max()), "{:.0f}")
+
+
 def effects_figure(eff, runs, paper, tables):
     eff.to_csv(tables / "effects_main.csv", index=False)
     conds = ["base"] + [c for c in EFFECT_CONDS if c in set(eff.cond)]
@@ -493,12 +580,15 @@ def effects_figure(eff, runs, paper, tables):
     cmap = LinearSegmentedColormap.from_list("div", [DIV_NEG, DIV_MID, DIV_POS])
     mat = mat * 100  # percent of the reference mean
     vmax = max(100.0, np.nanmax(np.abs(mat)) if np.isfinite(mat).any() else 100)
-    fig, ax = plt.subplots(figsize=(COL_W, 4.0))
+    # Full text width (figure*), so the cell values print at 7 pt
+    fig, ax = plt.subplots(figsize=(7.16, 3.6))
     im = ax.imshow(mat, cmap=cmap, norm=SymLogNorm(linthresh=10, vmin=-vmax, vmax=vmax), aspect="auto")
-    ax.set_xticks(range(len(cols)), [f"{BEH_LABEL[b]}\n{METRIC_LABEL[m]}" for b, m in cols], rotation=60, ha="right", fontsize=6)
+    ax.set_xticks(range(len(cols)), [f"{BEH_LABEL[b]}\n{METRIC_LABEL[m]}" for b, m in cols], fontsize=7)
+    ax.xaxis.tick_top()
+    ax.tick_params(axis="x", length=0, pad=3)
     tick_label = {"t1": "1 tick", "t3": "3 ticks", "t6": "6 ticks", "t12": "12 ticks", "base": "broker"}
     labels = [("vs. ideal: " + tick_label.get(c, COND_LABEL[c])) if (c == "base" or c.startswith("t")) else COND_LABEL[c] for c in conds]
-    ax.set_yticks(range(len(conds)), labels, fontsize=6.2)
+    ax.set_yticks(range(len(conds)), labels, fontsize=7)
     ax.grid(False)
     split = sum(1 for c in conds if c == "base" or c.startswith("t"))
     ax.axhline(split - 0.5, color=INK, lw=0.8)
@@ -509,10 +599,10 @@ def effects_figure(eff, runs, paper, tables):
                 txt = ("0" if abs(v) < 0.05 else f"{v:+.1f}") if abs(v) < 0.5 else f"{v:+.0f}"
                 txt = txt.replace("-", "\u2212")
                 txt += "$^{\\mathrm{H}}$" if holm_sig[i, j] else ""
-                ax.text(j, i, txt, ha="center", va="center", fontsize=5.2, color=INK, fontweight="bold" if sig[i, j] else "normal")
-    cb = fig.colorbar(im, ax=ax, shrink=0.7, pad=0.02)
-    cb.set_label("colour: degradation (% of reference mean)", fontsize=6.5)
-    cb.ax.tick_params(labelsize=6)
+                ax.text(j, i, txt, ha="center", va="center", fontsize=7, color=INK, fontweight="bold" if sig[i, j] else "normal")
+    cb = fig.colorbar(im, ax=ax, shrink=0.85, pad=0.015, fraction=0.03)
+    cb.set_label("colour: degradation (% of reference mean)", fontsize=7)
+    cb.ax.tick_params(labelsize=7)
     save(fig, paper, "effects_heatmap")
 
 
@@ -598,8 +688,27 @@ def predictor_data(runs):
     return out
 
 
+PRED_SEEDS = set(range(1001, 1011))  # ten seeds in every condition
+
+
 def predictors(runs, paper, tables):
-    data = predictor_data(runs)
+    """Out-of-sample R^2 of each measure. Leave-one-condition-out weighs each run alike, so the
+    conditions with extra seeds (delay and 10 % loss: 30) would count three times as much as
+    the rest: the analysis uses the ten seeds every condition has, and all seeds as a check."""
+    full = predictor_data(runs)
+    data = {b: d[d.seed.isin(PRED_SEEDS)] for b, d in full.items()}
+    num("PredSeeds", len(PRED_SEEDS), "{:d}")
+    for b, d in full.items():
+        m = PRIMARY[b]
+        y = d[f"y_{m}"].to_numpy(float)
+        g = d.cond.to_numpy()
+        means = pd.Series(y).groupby(g).transform("mean").to_numpy()
+        num(f"CeilingAll{b.capitalize()}", 1 - np.sum((y - means) ** 2) / np.sum((y - y.mean()) ** 2), "{:.2f}")
+        num(f"PredRunsAll{b.capitalize()}", len(d), "{:d}")
+        for c in ["lat_p50", "lat_mean", "aoi_mean", "paoi_mean"]:
+            x = d[c].to_numpy(float)
+            ok = np.isfinite(x) & np.isfinite(y)
+            num(f"RtwoLocoAll{b.capitalize()}{c.replace('_', '').capitalize()}", cv_r2(x[ok], y[ok], g[ok]), "{:.2f}")
     rng = np.random.default_rng(20261215)
     rows, deltas = [], []
     for b, broker in data.items():
@@ -851,10 +960,10 @@ def mitigation(runs, paper, tables):
             num(f"ReflexMax{cond.capitalize()}", r.max(), "{:.0f}")
             num(f"ReflexSeedsZero{cond.capitalize()}", int((r == 0).sum()), "{:d}")
             num(f"NoneSeedsNonzero{cond.capitalize()}", int((nz > 0).sum()), "{:d}")
-            num(f"NoneSeedsNonzeroWord{cond.capitalize()}", WORD[int((nz > 0).sum())])
+            num(f"NoneSeedsNonzeroWord{cond.capitalize()}", word(int((nz > 0).sum())))
             both = w.pivot_table(index="seed", columns="policy", values="obstacle_hits", aggfunc="first")
             if {"none", "reflex"} <= set(both.columns):
-                num(f"ReflexCleared{cond.capitalize()}", WORD[int(((both["none"] > 0) & (both["reflex"] == 0)).sum())])
+                num(f"ReflexCleared{cond.capitalize()}", word(int(((both["none"] > 0) & (both["reflex"] == 0)).sum())))
     for _, r in df.iterrows():
         mk = "" if r.metric == PRIMARY[r.behaviour] else r.metric.replace("_", "").capitalize()
         key = f"{r.behaviour.capitalize()}{mk}{r.cond.capitalize()}{r.policy.capitalize()}"
@@ -1054,6 +1163,169 @@ def comm_table(runs, paper):
     write_table(paper, "comm", "@{}lrrrrrrrrr@{}", "Condition & lat.\\ p50 (ms) & lat.\\ p99 (ms) & AoI mean (ms) & AoI p99 (ms) & AoI $>$100\\,ms (\\%) & slips (\\%) & longest gap (ms) & delivery & link drops (\\%) \\\\", rows)
 
 
+# ---- The 20 Hz loop ---------------------------------------------------------------------------
+
+RATE20_CONDS = ["base", "d50", "d100", "d200", "l10", "bw1", "bw05", "bw033", "bw017"]
+LINK_MBIT = {"bw2": 2.0, "bw12": 1.2, "bw1": 1.0, "bw05": 0.512, "bw033": 0.333, "bw017": 0.171}
+LOOP_PERIOD_20_S = 0.0502  # measured period of the 20 Hz loop (collect.py)
+RATE_COND_LABEL = {**COND_LABEL, "base": "unimpaired broker", "bw033": "333 kbit/s", "bw017": "171 kbit/s"}
+
+
+def rate20(runs20, runs, paper, tables):
+    """The random walk and flocking with a 20 Hz loop (exp rate20, seeds 1001-1010) against the
+    same conditions and seeds at 60 Hz (E2/E3): the offered load and the link's utilisation, the
+    age, and the paired effect on the primary metric (the unimpaired broker against the ideal
+    channel at the same rate; every impairment against the unimpaired broker at the same rate)."""
+    if runs20.empty:
+        return
+    seeds = set(range(1001, 1011))
+    sel = lambda d: d[(d.n == 10) & (d.policy == "none") & (d.qos == 0) & d.measure & d.nd & (d.rep == 1) & d.seed.isin(seeds)]  # noqa: E731
+    data = {60: sel(main_runs(runs)), 20: sel(runs20)}
+    num("RateRuns", len(runs20), "{:d}")
+    num("RateConds", runs20.cond.nunique(), "{:d}")
+    period = {60: LOOP_PERIOD_S, 20: LOOP_PERIOD_20_S}
+    # Offered load toward the robots per rate: queue-counter bytes of the constant-delay runs over
+    # their wall-clock length (the delays queue nothing, so every byte offered passes)
+    load = {}
+    for hz, d in data.items():
+        dd = d[d.cond.isin(["d50", "d100", "d200"]) & d.tc_down_bytes.notna() & d.behaviour.isin(["walk", "flock"])]
+        load[hz] = float((dd.tc_down_bytes * 8 / (dd.ticks * period[hz]) / 1e6).median())
+        num(f"RateLoad{hz}", load[hz], "{:.2f}")
+    rows = []
+    for hz, d in data.items():
+        for b in ["walk", "flock"]:
+            bb = d[d.behaviour == b]
+            ideal = bb[bb.cond == "ideal"].drop_duplicates("seed").set_index("seed")
+            base = bb[bb.cond == "base"].drop_duplicates("seed").set_index("seed")
+            for cond in RATE20_CONDS:
+                g = bb[bb.cond == cond].drop_duplicates("seed").set_index("seed")
+                if g.empty:
+                    continue
+                ref = ideal if cond == "base" else base
+                s = sorted(set(g.index) & set(ref.index))
+                metric = PRIMARY[b]
+                e = paired_effect(g.loc[s, metric].to_numpy(float), ref.loc[s, metric].to_numpy(float))
+                rows.append({"hz": hz, "behaviour": b, "cond": cond, "metric": metric, "ref": "ideal" if cond == "base" else "base",
+                             "util_pct": 100 * load[hz] / LINK_MBIT[cond] if cond in LINK_MBIT else np.nan,
+                             "aoi_mean": float(g.aoi_mean.median()), "aoi_ticks": float(g.aoi_mean.median()) / (1000 * period[hz]),
+                             "lat_p95": float(g.lat_p95.median()), "delivery": float(g.delivery.median()),
+                             "slip_rate": float(g.slip_rate.median()), "skipped": float(g.ticks_skipped.median()), **e})
+    df = pd.DataFrame(rows)
+    df.to_csv(tables / "rate20.csv", index=False)
+    for _, r in df.iterrows():
+        k = f"{r.behaviour.capitalize()}{r.cond.capitalize()}{r.hz}"
+        f = metric_fmt(r.metric)
+        num(f"RateEff{k}", r["diff"], f)
+        num(f"RateEffLo{k}", r["lo"], f.replace("{:", "{:+"))
+        num(f"RateEffHi{k}", r["hi"], f.replace("{:", "{:+"))
+        num(f"RateRef{k}", r["control_mean"], f)
+        num(f"RateAoi{k}", r["aoi_mean"], "{:.0f}")
+        num(f"RateAoiTicks{k}", r["aoi_ticks"], "{:.1f}")
+        if np.isfinite(r["util_pct"]):
+            num(f"RateUtil{r.cond.capitalize()}{r.hz}", r["util_pct"], "{:.0f}")
+    # Table: per condition, the link's utilisation, the walk's mean age (ms and ticks) and the
+    # paired effects on the two behaviours' primary metrics, at 60 and 20 Hz
+    w = df.pivot_table(index=["cond", "behaviour"], columns="hz", values=["diff", "lo", "hi", "aoi_mean", "aoi_ticks", "util_pct"], aggfunc="first")
+
+    def cell(cond, b, hz, col, fmt):
+        try:
+            v = w.loc[(cond, b), (col, hz)]
+        except KeyError:
+            return "--"
+        return "--" if not np.isfinite(v) else fmt.format(v)
+
+    def eff(cond, b, hz):
+        f = "{:+.1f}" if PRIMARY[b] == "obstacle_hits" else "{:+.3f}"
+        d, lo, hi = (cell(cond, b, hz, c, f) for c in ("diff", "lo", "hi"))
+        return "--" if d == "--" else f"{d} [{lo}, {hi}]".replace("+", "")
+
+    rows_tex = []
+    for cond in RATE20_CONDS:
+        util = " & ".join(cell(cond, "walk", hz, "util_pct", "{:.0f}") for hz in (60, 20))
+        aoi = " & ".join(f"{cell(cond, 'walk', hz, 'aoi_mean', '{:.0f}')} ({cell(cond, 'walk', hz, 'aoi_ticks', '{:.1f}')})" for hz in (60, 20))
+        effs = " & ".join(eff(cond, b, hz) for b in ("walk", "flock") for hz in (60, 20))
+        rows_tex.append(f"{RATE_COND_LABEL[cond]} & {util} & {aoi} & {effs} \\\\")
+    write_table(paper, "rate20", "lrrrrllll",
+                "& \\multicolumn{2}{c}{Load (\\%)} & \\multicolumn{2}{c}{Mean AoI, ms (ticks)} & \\multicolumn{2}{c}{Walk: contacts} & \\multicolumn{2}{c}{Flocking: polarisation} \\\\\n"
+                "\\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(lr){6-7}\\cmidrule(lr){8-9}\n"
+                "Condition & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz & 60\\,Hz & 20\\,Hz \\\\", rows_tex)
+
+
+# ---- Broker versions --------------------------------------------------------------------------
+
+def versions(runs, old_tables: Path, paper, tables):
+    """The same jobs (identical ids: experiment, condition, seed, options) on EMQX 5.0.26 (the
+    first data set, old_tables) and on 5.8.8 (this one): the age, latency, delivery and skipped
+    ticks per cell, and the paired effects on the primary metrics computed in each data set alone."""
+    old, _ = load(old_tables)
+    new = runs
+    ids = set(old.id) & set(new.id)
+    num("VersionsSharedRuns", len(ids), "{:d}")
+    # Broker runs in both versions (every robot connected at the start in both)
+    ids &= set(old.id[old.command_path == "mqtt"]) & set(new.id[new.command_path == "mqtt"])
+    o, n = old[old.id.isin(ids)].set_index("id"), new[new.id.isin(ids)].set_index("id")
+    num("VersionsSharedBrokerRuns", len(o), "{:d}")
+    # Per cell (experiment, behaviour, condition, policy, QoS, robots): medians in each version
+    key = ["exp", "behaviour", "cond", "policy", "qos", "n"]
+    cols = ["aoi_mean", "lat_p95", "delivery", "ticks_skipped", "slip_rate"]
+    co = o.groupby(key)[cols].median()
+    cn = n.loc[o.index].groupby(key)[cols].median()
+    cells = co.join(cn, lsuffix="_old", rsuffix="_new")
+    cells["aoi_ratio"] = cells.aoi_mean_new / cells.aoi_mean_old
+    cells.to_csv(tables / "versions_cells.csv")
+    num("VersionsCells", len(cells), "{:d}")
+    num("VersionsAoiRatioMedian", cells.aoi_ratio.median(), "{:.2f}")
+    num("VersionsAoiWithinTenPct", int((cells.aoi_ratio.sub(1).abs() <= 0.10).sum()), "{:d}")
+    num("VersionsAoiRatioMin", cells.aoi_ratio.min(), "{:.2f}")
+    num("VersionsAoiRatioMax", cells.aoi_ratio.max(), "{:.2f}")
+    q1 = cells.xs(1, level="qos", drop_level=False)
+    num("VersionsQosOneSkippedOld", q1.ticks_skipped_old.median(), "{:.0f}")
+    num("VersionsQosOneSkippedNew", q1.ticks_skipped_new.median(), "{:.0f}")
+    q0 = cells.xs(0, level="qos", drop_level=False)
+    num("VersionsQosZeroSkippedOld", q0.ticks_skipped_old.median(), "{:.0f}")
+    num("VersionsQosZeroSkippedNew", q0.ticks_skipped_new.median(), "{:.0f}")
+    # Predictor ranking in each version (same ten seeds per condition): does it replicate?
+    for tag, d in (("Old", old), ("New", new)):
+        for b, br in predictor_data(d).items():
+            br = br[br.seed.isin(PRED_SEEDS)]
+            y = br[f"y_{PRIMARY[b]}"].to_numpy(float)
+            for c in ["lat_p50", "lat_mean", "aoi_mean", "paoi_mean"]:
+                x = br[c].to_numpy(float)
+                ok = np.isfinite(x) & np.isfinite(y)
+                num(f"VersionsRtwo{tag}{b.capitalize()}{c.replace('_', '').capitalize()}", cv_r2(x[ok], y[ok], br.cond.to_numpy()[ok]), "{:.2f}")
+    # Paired effects of E3 on seeds 1001-1010, in each version alone
+    seeds = set(range(1001, 1011))
+    eo = effects_table(old[old.seed.isin(seeds)])
+    en = effects_table(new[new.seed.isin(seeds)])
+    k = ["behaviour", "cond", "metric"]
+    e = eo.set_index(k)[["diff", "lo", "hi", "p_holm"]].join(en.set_index(k)[["diff", "lo", "hi", "p_holm"]], lsuffix="_old", rsuffix="_new").dropna(subset=["diff_old", "diff_new"])
+    e.to_csv(tables / "versions_effects.csv")
+    prim = e[[PRIMARY[b] == m for b, _, m in e.index]]
+    num("VersionsEffects", len(prim), "{:d}")
+    num("VersionsEffectsSameSign", int((np.sign(prim.diff_old) == np.sign(prim.diff_new)).sum()), "{:d}")
+    num("VersionsEffectsInOldCi", int(((prim.diff_new >= prim.lo_old) & (prim.diff_new <= prim.hi_old)).sum()), "{:d}")
+    num("VersionsEffectsCorr", float(np.corrcoef(prim.diff_old / prim.diff_old.abs().max(), prim.diff_new / prim.diff_old.abs().max())[0, 1]), "{:.2f}")
+    # Table for the supplement: E3 cells (random walk and flocking): mean AoI and the paired effect
+    rows_tex = []
+    for cond in ["base"] + [c for c in EFFECT_CONDS if not c.startswith("t")]:
+        parts = []
+        for b in ("walk", "flock"):
+            try:
+                c = cells.loc[("main", b, cond, "none", 0, 10)]
+                r = e.loc[(b, cond, PRIMARY[b])]
+            except KeyError:
+                parts.append("-- & -- & -- & --")
+                continue
+            f = "{:+.1f}" if PRIMARY[b] == "obstacle_hits" else "{:+.3f}"
+            parts.append(f"{c.aoi_mean_old:.0f} & {c.aoi_mean_new:.0f} & {f.format(r.diff_old)} & {f.format(r.diff_new)}".replace("+", ""))
+        rows_tex.append(f"{COND_LABEL[cond]} & {' & '.join(parts)} \\\\")
+    write_table(paper, "versions", "lrrrrrrrr",
+                "& \\multicolumn{4}{c}{Random walk} & \\multicolumn{4}{c}{Flocking} \\\\\n"
+                "\\cmidrule(lr){2-5}\\cmidrule(lr){6-9}\n"
+                "& \\multicolumn{2}{c}{AoI (ms)} & \\multicolumn{2}{c}{Contacts} & \\multicolumn{2}{c}{AoI (ms)} & \\multicolumn{2}{c}{Polarisation} \\\\\n"
+                "Condition & 5.0 & 5.8 & 5.0 & 5.8 & 5.0 & 5.8 & 5.0 & 5.8 \\\\", rows_tex)
+
+
 def write_numbers(paper: Path, runs):
     num("RunsTotal", len(runs), "{:d}")
     num("RunsBroker", int((runs.command_path == "mqtt").sum()), "{:d}")
@@ -1084,11 +1356,11 @@ def main():
     data, tables, paper = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
     (paper / "figures").mkdir(parents=True, exist_ok=True)
     (paper / "tables").mkdir(parents=True, exist_ok=True)
-    runs = load(tables)
+    runs, runs20 = load(tables)
     nagle(runs, paper)
     observer(runs, paper)
     determinism(runs, paper)
-    divergence(tables, paper)
+    divergence(tables, paper, runs)
     reproducibility(runs, paper, tables)
     stacks_and_load(runs, paper, tables)
     aoi_traces(data, runs, paper)
@@ -1099,6 +1371,7 @@ def main():
         num("HolmTotal", int(eff.p_holm.notna().sum()), "{:d}")
         num("HolmSurvivors", int((eff.p_holm < 0.05).sum()), "{:d}")
         effects_figure(eff, runs, paper, tables)
+        clock_steps(data, runs, eff, tables)
         delay_figure(eff, runs, paper)
         matched_arms(runs, tables)
         for b in BEH_ORDER:
@@ -1129,6 +1402,9 @@ def main():
     mitigation(runs, paper, tables)
     qos(runs, paper, tables)
     drift(runs, paper, tables)
+    rate20(runs20, runs, paper, tables)
+    if os.environ.get("PX_OLD_TABLES"):  # the first data set (EMQX 5.0.26), for the version comparison
+        versions(runs, Path(os.environ["PX_OLD_TABLES"]), paper, tables)
     write_numbers(paper, runs)
     print(f"report: {len(NUMBERS)} numbers, figures in {paper / 'figures'}")
 

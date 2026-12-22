@@ -10,6 +10,7 @@ The counters are cumulative per session; e7_report.py attributes them to runs by
 """
 import argparse
 import json
+import os
 import time
 import urllib.request
 
@@ -29,9 +30,12 @@ def main():
     ap.add_argument("--api", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--every", type=float, default=2.0)
-    ap.add_argument("--user", default="admin")
-    ap.add_argument("--password", default="public")
+    ap.add_argument("--user", default=os.environ.get("EMQX_DASHBOARD_USER", "admin"))
+    ap.add_argument("--password", default=os.environ.get("EMQX_DASHBOARD_PASSWORD"),
+                    help="the dashboard password (default: $EMQX_DASHBOARD_PASSWORD)")
     a = ap.parse_args()
+    if not a.password:
+        ap.error("give the broker dashboard's password with --password or EMQX_DASHBOARD_PASSWORD")
     token, token_at = None, 0.0
     with open(a.out, "a") as f:
         while True:

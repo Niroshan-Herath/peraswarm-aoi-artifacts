@@ -159,6 +159,7 @@ function submission(stack, job) {
       ? { path: 'direct', delayTicks: cond.delayTicks, fastForward: job.fastForward !== false }
       : { path: 'mqtt', qos: job.qos, tcpNoDelay: job.nd === true },
     actuation: { ageAware: false, localReflex: false, ...POLICIES[job.policy] },
+    ...(job.hz ? { loopHz: job.hz } : {}),
   }
 }
 

@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import sys
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-TICK_S = 1 / 60
-LOOP_PERIOD_MS = 16.24  # measured period of the 60 Hz loop (Node truncates 16.67 ms timers to 16 ms)
+# Measured period of the loop at each rate (Hz -> ms): Node truncates the 16.67 ms timer of the
+# 60 Hz loop to 16 ms, and the 20 Hz loop's 50 ms timer runs every 50.2 ms (median gap between
+# the ticks' sends in the rate20 runs)
+LOOP_PERIOD_MS = {60: float(os.environ.get("PX_LOOP_PERIOD_MS", "16.24")), 20: 50.2}
 AOI_THRESHOLDS_MS = (50, 100, 200, 500)
 ROBOT_DIAMETER_M = 0.15
 CLUSTER_LINK_M = 0.40  # robots closer than this (centre to centre) are in one cluster
@@ -32,7 +35,7 @@ def read_jsonl_gz(path: Path) -> list[dict]:
         return [json.loads(line) for line in f if line.strip()]
 
 
-def comm_features(path: Path) -> dict:
+def comm_features(path: Path, period_ms: float = LOOP_PERIOD_MS[60]) -> dict:
     """Latency, delivery, inter-arrival and AoI features from a run's message log."""
     rows = read_jsonl_gz(path)
     cmd = [r for r in rows if r["type"] == "command"]
@@ -82,7 +85,7 @@ def comm_features(path: Path) -> dict:
         for r in age:
             lag_t.append(r["t"])
             lag_r.append(r["robot"])
-            lag_v.append(int(round(r["age"] / LOOP_PERIOD_MS)))
+            lag_v.append(int(round(r["age"] / period_ms)))
         lag_v = np.array(lag_v)
         lag_r = np.array(lag_r)
         lag_t = np.array(lag_t)
@@ -187,7 +190,7 @@ def flatten(rec: dict, data: Path) -> dict:
     row = {
         "id": rec["id"], "exp": job["exp"], "behaviour": job["behaviour"], "n": job["n"], "cond": job["cond"],
         "policy": job["policy"], "qos": job["qos"], "seed": job["seed"], "rep": job["rep"], "measure": job["measure"],
-        "trace": job.get("trace"),
+        "trace": job.get("trace"), "hz": job.get("hz", 60),
         "stack": rec["stack"], "wall_s": rec["wallS"], "loadavg1": rec.get("loadavg1"), "started": rec["startedAt"],
         "coverage": m.get("coverage"), "distance_m": (m.get("distanceM") or {}).get("total"),
         "obstacle_hits": m.get("obstacleContacts"), "robot_hits": m.get("robotContacts"), "spread_m": m.get("spreadM"),
@@ -208,7 +211,7 @@ def flatten(rec: dict, data: Path) -> dict:
             row[f"tc_{side}_{k}"] = q.get(k)
     files = rec.get("files") or {}
     if files.get("comm"):
-        row.update(comm_features(data / files["comm"]))
+        row.update(comm_features(data / files["comm"], LOOP_PERIOD_MS[job.get("hz", 60)]))
     if files.get("traj"):
         row.update(trajectory_features(data / files["traj"]))
     return row
@@ -240,10 +243,20 @@ def main():
     ok = [r for r in recs if not r.get("error")]
     failed = [r for r in recs if r.get("error")]
     rows = []
-    for i, r in enumerate(ok):
-        rows.append(flatten(r, data))
-        if (i + 1) % 100 == 0:
-            print(f"{i + 1}/{len(ok)}", file=sys.stderr)
+    jobs = int(os.environ.get("PX_JOBS", "1"))  # worker processes (the runs are independent)
+    if jobs > 1:
+        from functools import partial
+        from multiprocessing import Pool
+        with Pool(jobs) as pool:
+            for i, row in enumerate(pool.imap(partial(flatten, data=data), ok, chunksize=10)):
+                rows.append(row)
+                if (i + 1) % 500 == 0:
+                    print(f"{i + 1}/{len(ok)}", file=sys.stderr)
+    else:
+        for i, r in enumerate(ok):
+            rows.append(flatten(r, data))
+            if (i + 1) % 100 == 0:
+                print(f"{i + 1}/{len(ok)}", file=sys.stderr)
     df = pd.DataFrame(rows)
     # Keep the last result of a job that was run more than once
     df = df.drop_duplicates("id", keep="last")
@@ -252,8 +265,14 @@ def main():
     windows = pause_windows(data, ok)
     ended = {r["id"]: (pd.to_datetime(r["startedAt"]).timestamp(), pd.to_datetime(r["endedAt"]).timestamp()) for r in ok}
     df["host_paused"] = [any(s < b and e > a for a, b in windows) for s, e in (ended[i] for i in df.id)]
-    (data / "invalid.txt").write_text("\n".join(df.loc[df.host_paused, "id"]) + "\n", encoding="utf-8")
-    print(f"{len(windows)} host pauses; {int(df.host_paused.sum())} runs overlap one (invalid.txt)")
+    # A robot that cannot connect and subscribe within 15 s at the start (a loss burst on its
+    # handshake) is left out by the backend, which runs on with the other robots: the run's
+    # command path is then "mixed". Such a start is invalid and the run is repeated as well.
+    df["start_incomplete"] = df.command_path.eq("mixed")
+    rerun = df.host_paused | df.start_incomplete
+    (data / "invalid.txt").write_text("\n".join(df.loc[rerun, "id"]) + "\n", encoding="utf-8")
+    print(f"{len(windows)} host pauses; {int(df.host_paused.sum())} runs overlap one; "
+          f"{int(df.start_incomplete.sum())} runs started without every robot (invalid.txt)")
     df.to_csv(out / "runs.csv", index=False)
     if failed:
         pd.DataFrame([{"id": r["id"], "error": r["error"], "at": r.get("at")} for r in failed]).to_csv(out / "failed.csv", index=False)

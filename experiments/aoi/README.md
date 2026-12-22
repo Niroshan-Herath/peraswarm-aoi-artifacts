@@ -7,10 +7,10 @@ stacks; only the robots' access link is emulated.
 
 | File | What |
 |---|---|
-| `stack.sh` | Starts K isolated stacks: per stack an EMQX broker and a backend, pinned to their own CPUs, plus one shared PostgreSQL. The broker has a second listener (1884) for the virtual robots' connections. |
+| `stack.sh` | Starts K isolated stacks: per stack an EMQX broker (5.8.8, `MQ_IMAGE`) and a backend, pinned to their own CPUs, plus one shared PostgreSQL. The broker has a second listener (1884) for the virtual robots' connections. |
 | `netem.sh` | Emulates a stack's robot link with Linux netem, in both directions, on port 1884 only. The controller's connection (1883) is never impaired. |
 | `design.mjs` | Arena, robot, the four behaviours, the channel conditions and the actuation policies. |
-| `plan.mjs` | The runs of each experiment (`pilot`, `nagle`, `direct`, `equiv`, `main`, `observer`, `mitig`, `qos`, `scale`, `ctrl`). |
+| `plan.mjs` | The runs of each experiment (`pilot`, `nagle`, `direct`, `equiv`, `main`, `more`, `observer`, `mitig`, `qos`, `qos40`, `scale`, `ctrl`, `rate20`, `replay`, `hashcheck`). |
 | `runner.mjs` | Runs a plan on the stacks in a fixed random order, resumable; writes `results.jsonl` and each run's message and trajectory logs. |
 | `analysis/` | Python analysis (per-run table, divergence, effects, predictors, figures). |
 
@@ -33,18 +33,21 @@ python3 -m venv ~/pxenv && ~/pxenv/bin/pip install numpy scipy pandas matplotlib
 `heartbeat.sh` writes the time every 5 s; `analysis/collect.py` flags runs that overlap a gap
 (the host paused, e.g. a laptop asleep) and lists them in `invalid.txt`, which the runner runs
 again. `analyze.sh` runs the whole analysis (pinned to CPU 0, away from the stacks) and writes
-the paper's figures, tables and `numbers.tex`. The batches of the paper:
+the paper's figures, tables and `numbers.tex`. The batches of the paper, on EMQX 5.8.8:
 
 ```bash
-bash run-batch.sh nagle 5 nagle
-bash run-batch.sh b1 5 direct main observer
-bash run-batch.sh b2 5 equiv mitig qos scale
-bash run-batch.sh b3 5 ctrl direct main observer   # controls, and reruns of invalid runs
+bash run-batch.sh v588 5 main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv
+# the same command under new batch names reran the runs flagged in invalid.txt
 ```
+
+`PX_OLD_TABLES=<5.0.26 data>/tables` makes the report compare the two broker versions on the
+runs both made. The direct-path runs of the first data set involve no broker and were copied into
+the new one before its batches, after a check (`hashcheck`) that they reproduce their final-state
+hashes; the batches ran only the seeds added since.
 
 ## What a run is
 
-A 60 s simulation test (60 Hz) of 10 robots (5 to 40 in `scale`) in a 4 m x 4 m arena with
+A 60 s simulation test (60 Hz; 20 Hz in `rate20`) of 10 robots (5 to 40 in `scale`) in a 4 m x 4 m arena with
 five obstacles, one behaviour, a seed, a channel condition and an actuation policy. The
 test options used:
 
@@ -64,4 +67,4 @@ Each condition's netem arguments apply to each direction of the robot link (`des
 delay 5/50/100/200 ms; jitter 50 ± 25 ms (normal); random loss 1/2/5/10 % (with 5 ms
 delay); Gilbert-Elliott bursty loss (p = 1 %, r = 20 %, about 4.8 % loss in bursts of mean
 5 packets); Wi-Fi-like slotting (packets released in bursts every 5-25 ms) with 1 % loss;
-bandwidth 1 Mbit/s and 512 kbit/s.
+rate limits of 2, 1.2 and 1 Mbit/s and 512 kbit/s, and at 20 Hz also 333 and 171 kbit/s.

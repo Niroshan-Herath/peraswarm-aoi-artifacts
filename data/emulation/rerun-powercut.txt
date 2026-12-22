@@ -1,0 +1,14 @@
+main:disperse:n10:base:none:q0:nd1:s1003:r1:m1
+main:flock:n10:d5:none:q0:nd1:s1018:r1:m1
+main:disperse:n10:d100:none:q0:nd1:s1027:r1:m1
+direct:flock:n10:ideal:none:q0:nd1:s1013:r1:m1
+mitig:walk:n10:d200:age:q0:nd1:s1016:r1:m1
+main:aggregate:n10:l10:none:q0:nd1:s1004:r1:m1
+qos:walk:n10:l5:none:q1:nd1:s1001:r1:m1
+mitig:disperse:n10:ge:both:q0:nd1:s1004:r1:m1
+scale:disperse:n5:base:none:q0:nd1:s1005:r1:m1
+qos:disperse:n10:bw05:none:q1:nd1:s1001:r1:m1
+main:flock:n10:d5:none:q0:nd1:s1017:r1:m1
+ctrl:walk:n10:ge:none:q0:nd1:s1001:r1:m1
+main:aggregate:n10:l10:none:q0:nd1:s1026:r1:m1
+main:walk:n10:base:none:q0:nd1:s1017:r1:m1

@@ -18,7 +18,7 @@ set -euo pipefail
 
 NET=pxnet
 API_IMAGE=${API_IMAGE:-peraswarm/backend:paper}
-MQ_IMAGE=${MQ_IMAGE:-emqx:5.0}
+MQ_IMAGE=${MQ_IMAGE:-emqx:5.8.8}  # the paper's runs; a first version of the study used emqx:5.0 (5.0.26)
 DATA=${PXEXP:-$HOME/pxexp}
 cmd=${1:-status}
 K=${2:-1}

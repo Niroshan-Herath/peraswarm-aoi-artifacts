@@ -35,6 +35,7 @@ import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -43,7 +44,8 @@ import paho.mqtt.client as mqtt
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("PXEXP", str(Path.home() / "pxe7")))
-OUT = DATA / "e7"
+OUT = DATA / "e7"  # run --hz 20: DATA / "e7h20"
+HZ = 60  # the backend's loop rate (run --hz); a run is 60 s of simulated time at either rate
 STACK = 1
 API = f"http://127.0.0.1:{3100 + STACK}"
 BROKER = ("127.0.0.1", 1883)  # the stack's robot listener, as published on the host
@@ -168,6 +170,7 @@ class Api:
             "seed": seed, "measureCommunication": True, "recordTrajectory": False,
             "channel": {"path": "mqtt", "qos": cond["qos"], "tcpNoDelay": True},
             "actuation": {"ageAware": False, "localReflex": False},
+            **({"loopHz": HZ} if HZ != 60 else {}),
         }
         return self.request("POST", "/api/testing/submit", body)["data"]["id"]
 
@@ -350,7 +353,8 @@ class Background:
         ssh(BG_PI[0], "pkill -x iperf3; nohup iperf3 -s -1 >/dev/null 2>&1 & sleep 0.5")
         self.out = open(self.run_dir / "iperf3.json", "w")
         pace = ["-b", self.rate] if self.rate else []
-        self.proc = subprocess.Popen(["iperf3", "-c", BG_PI[1], "-t", "200", "-J", "-i", "1", *pace], stdout=self.out, stderr=subprocess.STDOUT)
+        secs = "200" if HZ == 60 else "400"  # stopped when the run ends; this only has to outlast it
+        self.proc = subprocess.Popen(["iperf3", "-c", BG_PI[1], "-t", secs, "-J", "-i", "1", *pace], stdout=self.out, stderr=subprocess.STDOUT)
 
     def stop(self):
         if self.proc:
@@ -364,15 +368,91 @@ class Background:
         ssh(BG_PI[0], "pkill -x iperf3", check=False)
 
 
+# ---- broker sessions --------------------------------------------------------------------
+
+class Broker:
+    """The stack's EMQX REST API, with the dashboard account in EMQX_DASHBOARD_USER (default
+    admin) and EMQX_DASHBOARD_PASSWORD, as for tools/emqx_poll.py.
+
+    Every run starts with empty receiver sessions. EMQX 5.8 never resends an unacknowledged
+    QoS 1 message (5.0 did after 30 s), and the robots' firmware sometimes acknowledges a wrong
+    packet id under heavy load: the message it should have acknowledged then holds one of the
+    session's 32 in-flight slots until the connection closes. Over runs on a connection that
+    stays up the slots run out and the session stops sending altogether (a robot then answers
+    nothing). So before each run, every receiver session that still holds in-flight or queued
+    messages is disconnected by the broker; the receivers reconnect at once and subscribe again.
+    """
+
+    PREFIXES = ("peraswarm-esp32-", "pxrecv-")
+
+    def __init__(self):
+        ip = subprocess.run(["docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", f"px{STACK}-mq"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+        self.base = f"http://{ip}:18083/api/v5"
+        self.token = None
+
+    def call(self, method: str, path: str, body=None, auth=True):
+        req = urllib.request.Request(self.base + path, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"content-type": "application/json", **({"authorization": f"Bearer {self.token}"} if auth else {})})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            raw = r.read()
+        return json.loads(raw) if raw else None
+
+    def login(self):
+        self.token = self.call("POST", "/login", {"username": os.environ.get("EMQX_DASHBOARD_USER", "admin"),
+                                                  "password": os.environ["EMQX_DASHBOARD_PASSWORD"]}, auth=False)["token"]
+
+    def sessions(self) -> list:
+        try:
+            data = self.call("GET", "/clients?limit=1000")["data"]
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                raise
+            self.login()
+            data = self.call("GET", "/clients?limit=1000")["data"]
+        return [c for c in data if c["clientid"].startswith(self.PREFIXES)]
+
+    def clean(self) -> list:
+        """Disconnects the receiver sessions holding in-flight or queued messages and waits until
+        they are back; returns what they held."""
+        stale = [{"id": c["clientid"], "inflight": c.get("inflight_cnt") or 0, "mqueue": c.get("mqueue_len") or 0}
+                 for c in self.sessions() if (c.get("inflight_cnt") or 0) > 0 or (c.get("mqueue_len") or 0) > 0]
+        for s in stale:
+            try:
+                self.call("DELETE", f"/clients/{urllib.parse.quote(s['id'], safe='')}")
+            except urllib.error.HTTPError as e:
+                if e.code != 404:
+                    raise
+        if stale:
+            ids = {s["id"] for s in stale}
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                time.sleep(2)
+                back = {c["clientid"] for c in self.sessions() if c.get("connected") and (c.get("subscriptions_cnt") or 0) > 0
+                        and not (c.get("inflight_cnt") or 0) and not (c.get("mqueue_len") or 0)}
+                if ids <= back:
+                    break
+            else:
+                raise RuntimeError(f"receivers not back after a reset: {sorted(ids - back)}")
+            time.sleep(2)  # let them subscribe to everything
+        return stale
+
+
 # ---- one run ----------------------------------------------------------------------------
 
-def run_one(api: Api, bus: Bus, ps_state: dict, cond_name: str, rep: int, seed: int):
+def run_one(api: Api, bus: Bus, broker: Broker, ps_state: dict, cond_name: str, rep: int, seed: int):
     cond = CONDS[cond_name]
     rid = f"e7:{cond_name}:r{rep}"
     run_dir = OUT / "runs" / rid.replace(":", "_")
     if run_dir.exists():
         shutil.rmtree(run_dir)
     run_dir.mkdir(parents=True)
+    reset = broker.clean()
+    if reset:
+        log("sessions reset:", ", ".join(f"{s['id']} ({s['inflight']} in flight, {s['mqueue']} queued)" for s in reset))
+        for name, rid_ in ESP32.items():
+            if any(s["id"].startswith(f"peraswarm-esp32-{rid_}-") for s in reset):
+                ps_state.pop(name, None)  # set its power saving again, and wait for its answer
     set_power_save(bus, bool(cond["ps"]), ps_state)
     with bus.lock:
         for name in ESP32:
@@ -392,7 +472,7 @@ def run_one(api: Api, bus: Bus, ps_state: dict, cond_name: str, rep: int, seed: 
         time.sleep(3)
     started_wall = time.time()
     api.request("POST", "/api/simulation/start", {"testId": test_id})
-    deadline = time.monotonic() + 240
+    deadline = time.monotonic() + (240 if HZ == 60 else 420)
     test = None
     while time.monotonic() < deadline:
         time.sleep(2)
@@ -418,17 +498,19 @@ def run_one(api: Api, bus: Bus, ps_state: dict, cond_name: str, rep: int, seed: 
         shutil.move(str(src), run_dir / "comm.jsonl.gz")
     (run_dir / "dumps.json").write_text(json.dumps(dumps))
     meta = {
-        "id": rid, "cond": cond_name, **cond, "rep": rep, "seed": seed, "testId": test_id, "startedWall": started_wall,
+        "id": rid, "cond": cond_name, **cond, "hz": HZ, "rep": rep, "seed": seed, "testId": test_id, "startedWall": started_wall,
         "assignment": plan, "receivers": {r["name"]: {k: v for k, v in r.items() if k != "name"} for r in RECEIVERS if r["name"] in plan},
         "sync": {"pre": sync_pre, "post": sync_post}, "wifi": wifi_before, "esp32Status": dict(bus.status),
         "esp32Notes": {name: list(bus.notes[name]) for name in ESP32},
         "incompleteDumps": short, "commLog": comm_log is not None and (run_dir / "comm.jsonl.gz").exists(),
+        "sessionsReset": reset,
     }
     (run_dir / "run.json").write_text(json.dumps(meta))
     api.request("DELETE", f"/api/testing/{test_id}")
     c = (metrics.get("comm") or {}).get("commands") or {}
     return {"id": rid, "cond": cond_name, "rep": rep, "seed": seed, "testId": test_id, "dir": str(run_dir.relative_to(OUT)),
-            "incompleteDumps": short, "loop": metrics.get("loop"), "deliveryLocal": c.get("deliveryRatio"), "at": time.strftime("%FT%T")}
+            "incompleteDumps": short, "loop": metrics.get("loop"), "deliveryLocal": c.get("deliveryRatio"), "sessionsReset": reset,
+            "at": time.strftime("%FT%T")}
 
 
 # ---- commands ---------------------------------------------------------------------------
@@ -446,6 +528,10 @@ def setup(_a):
 
 
 def run(a):
+    global OUT, HZ
+    HZ = a.hz
+    if HZ != 60:
+        OUT = DATA / f"e7h{HZ}"
     OUT.mkdir(parents=True, exist_ok=True)
     results = OUT / "results.jsonl"
     done = set()
@@ -460,6 +546,8 @@ def run(a):
     api = Api()
     api.login()
     bus = Bus()
+    broker = Broker()
+    broker.login()
     time.sleep(1)
     ps_state: dict = {}
     for i, (c, rep) in enumerate(jobs, 1):
@@ -470,10 +558,10 @@ def run(a):
         t0 = time.monotonic()
         for attempt in (1, 2):
             try:
-                r = run_one(api, bus, ps_state, c, rep, seed)
+                r = run_one(api, bus, broker, ps_state, c, rep, seed)
                 with results.open("a") as f:
                     f.write(json.dumps(r) + "\n")
-                log(f"[{i}/{len(jobs)}] {r['id']} ok {time.monotonic() - t0:.0f}s skip={(r['loop'] or {}).get('skipped')} incomplete={r['incompleteDumps']}")
+                log(f"[{i}/{len(jobs)}] {r['id']} ok {time.monotonic() - t0:.0f}s skip={(r['loop'] or {}).get('skipped')} incomplete={r['incompleteDumps']} reset={len(r['sessionsReset'])}")
                 break
             except Exception as e:  # noqa: BLE001
                 log(f"[{i}/{len(jobs)}] e7:{c}:r{rep} FAILED (attempt {attempt}): {e}")
@@ -494,6 +582,7 @@ def main():
     r = sub.add_parser("run")
     r.add_argument("--repeats", type=int, default=5)
     r.add_argument("--only", help="comma-separated condition names")
+    r.add_argument("--hz", type=int, choices=[60, 20], default=60, help="the backend's loop rate (20: results in <data>/e7h20)")
     a = ap.parse_args()
     {"setup": setup, "run": run}[a.cmd](a)
 

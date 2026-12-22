@@ -1,0 +1,43 @@
+WARNING: Default (insecure) Erlang cookie is in use.
+WARNING: Configure node.cookie in /opt/emqx/etc/emqx.conf or override from environment variable EMQX_NODE__COOKIE
+WARNING: NOTE: Use the same cookie for all nodes in the cluster.
+EMQX_RPC__PORT_DISCOVERY [rpc.port_discovery]: manual
+EMQX_NODE__NAME [node.name]: emqx@172.20.0.3
+Listener tcp:default on 0.0.0.0:1883 started.
+Listener tcp:robots on 0.0.0.0:1884 started.
+Listener ssl:default on 0.0.0.0:8883 started.
+Listener ws:default on 0.0.0.0:8083 started.
+Listener wss:default on 0.0.0.0:8084 started.
+Listener http:dashboard on :18083 started.
+EMQX 5.8.8 is running now!
+2026-12-22T11:41:40.644070+00:00 [warning] clientid: peraswarm-esp32-0-9d5264, msg: puback_packetId_not_found, peername: 192.168.1.22:51096, packetId: 1932
+2026-12-22T11:44:51.867925+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 21180
+2026-12-22T11:44:51.868131+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 15991
+2026-12-22T11:44:51.868463+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 7817
+2026-12-22T11:44:51.868574+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 33655
+2026-12-22T11:44:51.868728+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 38998
+2026-12-22T11:44:51.868881+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 36545
+2026-12-22T11:44:51.875200+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 10963
+2026-12-22T11:44:51.924261+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 6791
+2026-12-22T11:44:51.924486+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 52368
+2026-12-22T11:44:51.937751+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 38724
+2026-12-22T11:44:51.984623+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 7271
+2026-12-22T11:44:52.049286+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53564, packetId: 43392
+2026-12-22T12:04:28.976929+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53565, packetId: 27672
+2026-12-22T12:05:10.062023+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: dropped_msg_due_to_mqueue_is_full, peername: 192.168.1.23:53565, topic: robot/robot-cmxyno8kb0017opsfvsrz6dhj-1/VIRTUAL/move, queue: #{len => 1000,dropped => 1,store_qos0 => true,max_len => 1000}, payload: {"velocity":[-0.1902734752382862,-0.061611724701920945],"timestamp":1797941059703}, payload_encode: text
+2026-12-22T12:05:55.505161+00:00 [warning] msg: log_events_throttled_during_last_period, period: 1 minutes, 0 seconds, dropped: #{dropped_msg_due_to_mqueue_is_full => 46}
+2026-12-22T12:09:27.638019+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 18851
+2026-12-22T12:09:27.764804+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 65417
+2026-12-22T12:09:27.765025+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 20862
+2026-12-22T12:09:27.765221+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 54541
+2026-12-22T12:09:27.765488+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 69
+2026-12-22T12:09:27.785353+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 18678
+2026-12-22T12:09:27.846496+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 18678
+2026-12-22T12:09:27.846791+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 246
+2026-12-22T12:09:27.847303+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 62976
+2026-12-22T12:09:27.847497+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 116
+2026-12-22T12:09:27.865596+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 51200
+2026-12-22T12:09:28.023437+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 51200
+2026-12-22T12:09:28.023705+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 51200
+2026-12-22T12:09:28.024038+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 29830
+2026-12-22T12:09:28.024200+00:00 [warning] clientid: peraswarm-esp32-2-c65364, msg: puback_packetId_not_found, peername: 192.168.1.23:53570, packetId: 54171

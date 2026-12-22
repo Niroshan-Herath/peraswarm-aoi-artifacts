@@ -1,0 +1,5 @@
+17:37:54 batch v58: 4880 jobs (main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv)
+17:37:54 4880 jobs in the plan, 735 done, 4145 to run on 5 stacks
+17:37:55 stacks ready
+17:37:59 [1/4145] s4 direct:aggregate:n10:t7:none:q0:nd1:s1018:r1:m1 cov=0.0869 hits=0/0 aoi=- lat95=- deliv=- skip=0 4s
+17:37:59 [2/4145] s5 direct:flock:n10:t7:none:q0:nd1:s1013:r1:m1 cov=0.335 hits=0/0 aoi=- lat95=- deliv=- skip=0 4s

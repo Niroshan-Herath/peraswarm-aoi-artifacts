@@ -1,0 +1,5 @@
+09:49:28 batch v588fix3: 4880 jobs (main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv)
+09:49:29 4880 jobs in the plan, 4879 done, 1 to run on 5 stacks
+09:49:29 stacks ready
+09:50:49 [1/1] s1 mitig:walk:n10:d200:age:q0:nd1:s1016:r1:m1 cov=0.4544 hits=0/0 aoi=211.601 lat95=203.757 deliv=1 skip=0 77s
+09:50:51 finished: 1 ok, 0 failed

@@ -1,0 +1,18 @@
+09:08:43 batch v588fix: 4880 jobs (main more ctrl mitig qos scale rate20 observer nagle qos40 direct equiv)
+09:08:43 4880 jobs in the plan, 4866 done, 14 to run on 5 stacks
+09:08:44 stacks ready
+09:08:49 [1/14] s5 direct:flock:n10:ideal:none:q0:nd1:s1013:r1:m1 cov=0.27 hits=0/0 aoi=- lat95=- deliv=- skip=1 4s
+09:09:45 [2/14] s3 scale:disperse:n5:base:none:q0:nd1:s1005:r1:m1 cov=0.0031 hits=0/0 aoi=16.163 lat95=1.84 deliv=1 skip=3 60s
+09:09:47 [3/14] s2 qos:walk:n10:l5:none:q1:nd1:s1001:r1:m1 cov=0.4037 hits=2/0 aoi=25.552 lat95=47.171 deliv=1 skip=7 61s
+09:09:50 [4/14] s5 main:walk:n10:base:none:q0:nd1:s1017:r1:m1 cov=0.4169 hits=8/0 aoi=16.136 lat95=2.472 deliv=1 skip=0 60s
+09:09:51 [5/14] s4 main:aggregate:n10:l10:none:q0:nd1:s1004:r1:m1 cov=0.0938 hits=0/0 aoi=211.505 lat95=1104.299 deliv=1 skip=0 65s
+09:09:54 [6/14] s1 main:disperse:n10:d100:none:q0:nd1:s1027:r1:m1 cov=0.0106 hits=0/0 aoi=113.123 lat95=102.509 deliv=1 skip=0 68s
+09:10:47 [7/14] s3 main:disperse:n10:base:none:q0:nd1:s1003:r1:m1 cov=0.0219 hits=0/0 aoi=16.187 lat95=3.115 deliv=1 skip=0 61s
+09:10:49 [8/14] s2 main:flock:n10:d5:none:q0:nd1:s1017:r1:m1 cov=0.39 hits=0/0 aoi=16.19 lat95=8.049 deliv=1 skip=0 61s
+09:10:53 [9/14] s5 mitig:disperse:n10:ge:both:q0:nd1:s1004:r1:m1 cov=0.0194 hits=0/0 aoi=51.222 lat95=217.058 deliv=1 skip=0 61s
+09:10:53 [10/14] s4 main:flock:n10:d5:none:q0:nd1:s1018:r1:m1 cov=0.2831 hits=0/0 aoi=16.179 lat95=8.026 deliv=1 skip=0 61s
+09:11:03 [11/14] s1 ctrl:walk:n10:ge:none:q0:nd1:s1001:r1:m1 cov=0.4238 hits=5/0 aoi=65.343 lat95=210.154 deliv=1 skip=0 66s
+09:11:49 [12/14] s3 qos:disperse:n10:bw05:none:q1:nd1:s1001:r1:m1 cov=0.2006 hits=12/1 aoi=11174.736 lat95=17046.398 deliv=0.58155 skip=2 61s
+09:11:58 [13/14] s5 main:aggregate:n10:l10:none:q0:nd1:s1026:r1:m1 cov=0.0456 hits=0/0 aoi=176.536 lat95=739.354 deliv=0.99886 skip=0 63s
+09:12:07 [14/14] s2 mitig:walk:n10:d200:age:q0:nd1:s1016:r1:m1 cov=0.4512 hits=0/0 aoi=210.745 lat95=203.018 deliv=1 skip=0 77s
+09:12:08 finished: 14 ok, 0 failed
