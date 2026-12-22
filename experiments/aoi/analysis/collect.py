@@ -20,9 +20,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-# Measured period of the loop at each rate (Hz -> ms): Node truncates the 16.67 ms timer of the
-# 60 Hz loop to 16 ms, and the 20 Hz loop's 50 ms timer runs every 50.2 ms (median gap between
-# the ticks' sends in the rate20 runs)
+# Period T of the loop at each rate (Hz -> ms), used to convert ages to whole ticks. Node runs the
+# 60 Hz loop's 16.67 ms timer as 16 ms plus overhead, so the ticks' sends are about 16.2 ms apart
+# (16.0-16.3 ms, depending on the condition); the 20 Hz loop's 50 ms timer runs about every 50.2 ms
 LOOP_PERIOD_MS = {60: float(os.environ.get("PX_LOOP_PERIOD_MS", "16.24")), 20: 50.2}
 AOI_THRESHOLDS_MS = (50, 100, 200, 500)
 ROBOT_DIAMETER_M = 0.15

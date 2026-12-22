@@ -56,7 +56,7 @@ FAMILY = {"base": "delay", "d5": "delay", "d50": "delay", "d100": "delay", "d200
           "l1": "loss", "l2": "loss", "l5": "loss", "l10": "loss", "ge": "loss", "bw2": "rate", "bw12": "rate", "bw1": "rate", "bw05": "rate"}
 FAMILY_STYLE = {"delay": (BLUE, "o"), "loss": (ORANGE, "s"), "rate": (AQUA, "^"), "jitter / Wi-Fi": (INK2, "D")}
 PRIMARY = {"walk": "obstacle_hits", "flock": "polarization", "aggregate": "largest_cluster", "disperse": "nn_mean_m"}
-LOOP_PERIOD_S = 0.01624  # measured period of the 60 Hz loop (Node truncates 16.67 ms timers to 16 ms)
+LOOP_PERIOD_S = 0.01624  # T of the 60 Hz loop (collect.py; the ticks' sends are 16.0-16.3 ms apart)
 LOAD_MBIT_PER_ROBOT = 0.1  # offered load per robot towards it; replaced by the measurement (stacks_and_load)
 
 NUMBERS: dict[str, str] = {}
@@ -620,7 +620,7 @@ def delay_figure(eff, runs, paper):
                 continue
             d = g.set_index("seed")[metric] - ref.reindex(g.seed).to_numpy()
             if cond.startswith("t"):
-                aoi = int(cond[1:]) * LOOP_PERIOD_S * 1000  # fixed delay of whole ticks, at the measured period
+                aoi = int(cond[1:]) * LOOP_PERIOD_S * 1000  # fixed delay of whole ticks of T
                 fam = "fixed"
             else:
                 aoi = g.aoi_mean.median()
@@ -1167,7 +1167,7 @@ def comm_table(runs, paper):
 
 RATE20_CONDS = ["base", "d50", "d100", "d200", "l10", "bw1", "bw05", "bw033", "bw017"]
 LINK_MBIT = {"bw2": 2.0, "bw12": 1.2, "bw1": 1.0, "bw05": 0.512, "bw033": 0.333, "bw017": 0.171}
-LOOP_PERIOD_20_S = 0.0502  # measured period of the 20 Hz loop (collect.py)
+LOOP_PERIOD_20_S = 0.0502  # T of the 20 Hz loop (collect.py)
 RATE_COND_LABEL = {**COND_LABEL, "base": "unimpaired broker", "bw033": "333 kbit/s", "bw017": "171 kbit/s"}
 
 
